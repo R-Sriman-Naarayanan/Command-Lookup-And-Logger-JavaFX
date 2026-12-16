@@ -1,0 +1,5 @@
+.github/
+.kilo/
+target/
+dependency-reduced-pom.xml
+.vscode/

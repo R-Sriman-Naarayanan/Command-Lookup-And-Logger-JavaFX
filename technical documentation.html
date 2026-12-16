@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>JavaFX Command History Logger — Technical Documentation</title>
+    <style>
+        :root {
+            --bg: #eef2f7;
+            --paper: #ffffff;
+            --ink: #172033;
+            --muted: #64748b;
+            --line: #dbe3ef;
+            --blue: #1d4ed8;
+            --blue-soft: #eaf1ff;
+            --green: #166534;
+            --green-soft: #dcfce7;
+            --orange: #9a6700;
+            --code: #0f172a;
+            --shadow: 0 16px 44px rgba(15, 23, 42, .10);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--ink);
+            font: 15px/1.65 Inter, "Segoe UI", sans-serif;
+        }
+
+        a {
+            color: var(--blue);
+        }
+
+        code {
+            background: #eef4ff;
+            border: 1px solid #dbe7fb;
+            border-radius: 5px;
+            padding: 1px 5px;
+            font-family: Consolas, monospace;
+        }
+
+        pre code {
+            display: block;
+            border: 0;
+            background: transparent;
+            padding: 0;
+        }
+
+        pre {
+            background: var(--code);
+            color: #e5eefc;
+            border-radius: 10px;
+            padding: 16px;
+            overflow: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 16px 0;
+        }
+
+        th,
+        td {
+            border: 1px solid var(--line);
+            padding: 8px 10px;
+            text-align: left;
+            vertical-align: top;
+        }
+
+        th {
+            background: #f8fafc;
+        }
+
+        blockquote {
+            margin: 16px 0;
+            border-left: 4px solid var(--blue);
+            background: var(--blue-soft);
+            padding: 10px 16px;
+        }
+
+        hr {
+            border: 0;
+            border-top: 1px solid var(--line);
+            margin: 32px 0;
+        }
+
+        h1,
+        h2,
+        h3,
+        h4 {
+            line-height: 1.25;
+            scroll-margin-top: 90px;
+        }
+
+        h1 {
+            font-size: 34px;
+        }
+
+        h2 {
+            font-size: 26px;
+            border-bottom: 1px solid var(--line);
+            padding-bottom: 8px;
+        }
+
+        h3 {
+            font-size: 19px;
+        }
+
+        h4 {
+            font-size: 16px;
+        }
+
+        .topbar {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            height: 64px;
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 0 22px;
+            background: rgba(255, 255, 255, .96);
+            border-bottom: 1px solid var(--line);
+        }
+
+        .brand {
+            font-weight: 800;
+            min-width: 280px;
+        }
+
+        .topbar .actions {
+            margin-left: auto;
+            display: flex;
+            gap: 8px;
+        }
+
+        .btn {
+            appearance: none;
+            border: 1px solid var(--line);
+            background: white;
+            border-radius: 7px;
+            padding: 8px 12px;
+            cursor: pointer;
+            color: var(--ink);
+            text-decoration: none;
+        }
+
+        .btn.primary {
+            background: var(--blue);
+            border-color: var(--blue);
+            color: white;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: 290px minmax(0, 980px);
+            gap: 20px;
+            max-width: 1320px;
+            margin: 20px auto;
+            padding: 0 16px;
+        }
+
+        .sidebar {
+            position: sticky;
+            top: 84px;
+            align-self: start;
+            max-height: calc(100vh - 104px);
+            overflow: auto;
+            background: white;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            padding: 14px;
+            box-shadow: var(--shadow);
+        }
+
+        .sidebar h3 {
+            margin: 4px 6px 10px;
+        }
+
+        .toc {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        .toc li {
+            margin: 2px 0;
+        }
+
+        .toc a {
+            display: block;
+            color: #475569;
+            text-decoration: none;
+            border-radius: 6px;
+            padding: 5px 7px;
+            font-size: 13px;
+        }
+
+        .toc a:hover {
+            background: #eef4ff;
+            color: var(--blue);
+        }
+
+        .content {
+            min-width: 0;
+        }
+
+        .paper {
+            background: var(--paper);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            box-shadow: var(--shadow);
+            padding: 42px 54px 60px;
+        }
+
+        .hero {
+            display: grid;
+            grid-template-columns: 1.35fr .65fr;
+            gap: 24px;
+            align-items: center;
+            margin-bottom: 24px;
+        }
+
+        .hero-card {
+            background: linear-gradient(145deg, #eff6ff, #fff);
+            border: 1px solid #cbdafa;
+            border-radius: 14px;
+            padding: 18px;
+        }
+
+        .hero-card h2 {
+            border: 0;
+            margin: 0 0 8px;
+            font-size: 18px;
+        }
+
+        .chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 7px;
+        }
+
+        .chip {
+            background: white;
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            padding: 5px 9px;
+            font-size: 12px;
+        }
+
+        .figure {
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: #fbfdff;
+            padding: 16px;
+            margin: 18px 0;
+            page-break-inside: avoid;
+        }
+
+        .figure-title {
+            font-weight: 800;
+            margin-bottom: 10px;
+        }
+
+        .figure svg {
+            display: block;
+            width: 100%;
+            height: auto;
+        }
+
+        .app-window {
+            max-width: 760px;
+            margin: 0 auto;
+            border: 1px solid #b9c5d6;
+            border-radius: 10px;
+            background: #f6f8fa;
+            overflow: hidden;
+            box-shadow: 0 12px 28px rgba(15, 23, 42, .16);
+        }
+
+        .app-titlebar {
+            height: 38px;
+            display: flex;
+            align-items: center;
+            padding: 0 12px;
+            background: white;
+            border-bottom: 1px solid #e2e8f0;
+            font-weight: 700;
+        }
+
+        .app-toolbar {
+            height: 58px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 12px;
+            background: white;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        .app-pill {
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 5px 8px;
+            background: #f8fafc;
+            font-size: 11px;
+        }
+
+        .app-table {
+            margin: 10px;
+            border: 1px solid #dbe3ef;
+            background: white;
+        }
+
+        .app-row {
+            display: grid;
+            grid-template-columns: 35px 70px 90px 1fr 170px;
+            gap: 0;
+            border-bottom: 1px solid #edf2f7;
+        }
+
+        .app-row div {
+            padding: 7px;
+            border-right: 1px solid #edf2f7;
+            font-size: 11px;
+        }
+
+        .app-inspector {
+            margin: 10px;
+            height: 95px;
+            border: 1px solid #dbe3ef;
+            background: white;
+            padding: 10px;
+        }
+
+        .mermaid-fallback {
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            background: #fff;
+            overflow: auto;
+            padding: 10px;
+        }
+
+        .source-error {
+            border: 1px solid #fecaca;
+            background: #fff1f2;
+            color: #9f1239;
+            padding: 14px;
+            border-radius: 8px;
+        }
+
+        @media (max-width: 980px) {
+            .layout {
+                grid-template-columns: 1fr;
+            }
+
+            .sidebar {
+                display: none;
+            }
+
+            .paper {
+                padding: 28px 22px;
+            }
+
+            .hero {
+                grid-template-columns: 1fr;
+            }
+
+            .brand {
+                min-width: 0;
+            }
+
+            .topbar {
+                height: auto;
+                min-height: 64px;
+            }
+        }
+
+        @media print {
+            body {
+                background: white;
+            }
+
+            .topbar,
+            .sidebar {
+                display: none;
+            }
+
+            .layout {
+                display: block;
+                max-width: none;
+                margin: 0;
+                padding: 0;
+            }
+
+            .paper {
+                border: 0;
+                box-shadow: none;
+                padding: 0;
+            }
+
+            a {
+                color: inherit;
+                text-decoration: none;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <header class="topbar">
+        <div class="brand">JavaFX Command History Logger</div>
+        <div class="actions">
+            <button class="btn" id="jumpTop">Top</button>
+            <button class="btn" id="toggleToc">Contents</button>
+            <a class="btn" href="TECHNICAL_DOCUMENTATION.md" target="_blank">Open Markdown</a>
+            <button class="btn primary" onclick="window.print()">Print / PDF</button>
+        </div>
+    </header>
+
+    <main class="layout">
+        <aside class="sidebar" id="sidebar">
+            <h3>Documentation Contents</h3>
+            <ol class="toc" id="toc"></ol>
+        </aside>
+
+        <article class="content">
+            <section class="hero">
+                <div class="hero-card">
+                    <h2>Project at a Glance</h2>
+                    <p>Shell command capture, Base64-framed text ingestion, SQLite persistence, and JavaFX
+                        visualization.</p>
+                    <div class="chips">
+                        <span class="chip">Java 17</span><span class="chip">JavaFX 21.0.4</span><span
+                            class="chip">SQLite</span>
+                        <span class="chip">Maven</span><span class="chip">Bash</span><span
+                            class="chip">PowerShell</span><span class="chip">CMD + Clink</span>
+                    </div>
+                </div>
+                <div class="hero-card">
+                    <h2>Storage Locations</h2>
+                    <div class="chip">commands.log</div>
+                    <div class="chip">commands.db</div>
+                    <p><code>%USERPROFILE%\.local\share\cmdlogger</code></p>
+                </div>
+            </section>
+
+            <section class="figure">
+                <div class="figure-title">Application snapshot — reconstructed JavaFX layout</div>
+                <div class="app-window">
+                    <div class="app-titlebar">Linux Command History Logger</div>
+                    <div class="app-toolbar">
+                        <span class="app-pill">&lt;</span><span class="app-pill">Execution date</span><span
+                            class="app-pill">&gt;</span>
+                        <span class="app-pill">Today</span><span class="app-pill">Search commands or
+                            directory</span><span class="app-pill">Sync Log File</span>
+                    </div>
+                    <div class="app-table">
+                        <div class="app-row" style="background:#f1f5f9;font-weight:bold">
+                            <div>#</div>
+                            <div>TIME</div>
+                            <div>PERIOD</div>
+                            <div>EXECUTED COMMAND</div>
+                            <div>WORKING DIRECTORY</div>
+                        </div>
+                        <div class="app-row">
+                            <div>1</div>
+                            <div>14:15:29</div>
+                            <div>Afternoon</div>
+                            <div>ls --color=auto -laf</div>
+                            <div>/mnt/c/Users/renga</div>
+                        </div>
+                        <div class="app-row">
+                            <div>2</div>
+                            <div>14:15:17</div>
+                            <div>Afternoon</div>
+                            <div>pwd</div>
+                            <div>/mnt/c/Users/renga</div>
+                        </div>
+                        <div class="app-row">
+                            <div>3</div>
+                            <div>19:39:33</div>
+                            <div>Night</div>
+                            <div>echo CMD_PROFILE_HOOK_FINAL</div>
+                            <div>C:\Linux Command History Helper\javafx-cmd-logger</div>
+                        </div>
+                    </div>
+                    <div class="app-inspector"><strong>Detailed Command Inspector</strong><br><span
+                            style="color:#64748b">Timestamp · working directory · full command · Base64 raw entry · Copy
+                            action</span></div>
+                </div>
+            </section>
+
+            <section class="figure">
+                <div class="figure-title">Class relationships — application architecture</div>
+                <svg viewBox="0 0 1000 510" role="img" aria-label="Java class relationship diagram">
+                    <defs>
+                        <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+                            <path d="M0,0 L0,6 L9,3 z" fill="#64748b" />
+                        </marker>
+                    </defs>
+                    <g font-family="Segoe UI" font-size="13">
+                        <rect x="390" y="20" rx="8" width="220" height="70" fill="#eff6ff" stroke="#3b82f6" /><text
+                            x="500" y="48" text-anchor="middle" font-weight="700">MainApp</text><text x="500" y="70"
+                            text-anchor="middle">extends javafx.Application</text>
+                        <rect x="80" y="150" rx="8" width="210" height="82" fill="#fff7ed" stroke="#ea580c" /><text
+                            x="185" y="180" text-anchor="middle" font-weight="700">LogIngestorCli</text><text x="185"
+                            y="202" text-anchor="middle">--sync / --ingest-line</text>
+                        <rect x="390" y="150" rx="8" width="220" height="82" fill="#fff7ed" stroke="#ea580c" /><text
+                            x="500" y="180" text-anchor="middle" font-weight="700">MainController</text><text x="500"
+                            y="202" text-anchor="middle">JavaFX UI controller</text>
+                        <rect x="710" y="150" rx="8" width="210" height="82" fill="#f0fdf4" stroke="#16a34a" /><text
+                            x="815" y="180" text-anchor="middle" font-weight="700">CommandLogSyncService</text><text
+                            x="815" y="202" text-anchor="middle">SyncSummary / parsing</text>
+                        <rect x="710" y="300" rx="8" width="210" height="82" fill="#f0fdf4" stroke="#16a34a" /><text
+                            x="815" y="330" text-anchor="middle" font-weight="700">CommandRepository</text><text x="815"
+                            y="352" text-anchor="middle">JDBC + SQLite</text>
+                        <rect x="390" y="300" rx="8" width="220" height="82" fill="#faf5ff" stroke="#9333ea" /><text
+                            x="500" y="330" text-anchor="middle" font-weight="700">CommandRecord</text><text x="500"
+                            y="352" text-anchor="middle">Read-model record</text>
+                        <rect x="80" y="300" rx="8" width="210" height="82" fill="#faf5ff" stroke="#9333ea" /><text
+                            x="185" y="330" text-anchor="middle" font-weight="700">Launcher</text><text x="185" y="352"
+                            text-anchor="middle">Static executable entry point</text>
+                        <rect x="390" y="440" rx="8" width="220" height="50" fill="#f8fafc" stroke="#64748b" /><text
+                            x="500" y="470" text-anchor="middle" font-weight="700">SQLite commands table</text>
+                    </g>
+                    <g fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)">
+                        <path d="M390,55 L185,55 L185,150" />
+                        <path d="M500,90 L500,150" />
+                        <path d="M610,55 L815,55 L815,150" />
+                        <path d="M610,190 L710,190" />
+                        <path d="M815,232 L815,300" />
+                        <path d="M710,341 L610,341" />
+                        <path d="M815,382 L815,465 L610,465" />
+                        <path d="M390,341 L290,341" />
+                        <path d="M390,465 L290,465 L290,382" />
+                    </g>
+                    <g font-family="Segoe UI" font-size="12" fill="#475569"><text x="245"
+                            y="108">composition</text><text x="520" y="125">composition</text><text x="665"
+                            y="185">uses</text><text x="825" y="270">contains/uses</text><text x="640" y="335">maps
+                            to</text></g>
+                </svg>
+            </section>
+
+            <section class="figure">
+                <div class="figure-title">End-to-end runtime data flow</div>
+                <svg viewBox="0 0 1000 260" role="img" aria-label="Runtime data flow diagram">
+                    <g font-family="Segoe UI" font-size="13">
+                        <rect x="20" y="70" rx="8" width="150" height="80" fill="#eff6ff" stroke="#3b82f6" /><text
+                            x="95" y="105" text-anchor="middle" font-weight="700">Shell Capture</text><text x="95"
+                            y="128" text-anchor="middle">Bash · PS · CMD</text>
+                        <rect x="220" y="70" rx="8" width="150" height="80" fill="#fff7ed" stroke="#ea580c" /><text
+                            x="295" y="105" text-anchor="middle" font-weight="700">commands.log</text><text x="295"
+                            y="128" text-anchor="middle">Append / tab / Base64</text>
+                        <rect x="420" y="70" rx="8" width="150" height="80" fill="#f0fdf4" stroke="#16a34a" /><text
+                            x="495" y="105" text-anchor="middle" font-weight="700">Sync Service</text><text x="495"
+                            y="128" text-anchor="middle">Parse / decode / batch</text>
+                        <rect x="620" y="70" rx="8" width="150" height="80" fill="#faf5ff" stroke="#9333ea" /><text
+                            x="695" y="105" text-anchor="middle" font-weight="700">SQLite</text><text x="695" y="128"
+                            text-anchor="middle">commands.db</text>
+                        <rect x="820" y="70" rx="8" width="150" height="80" fill="#ecfeff" stroke="#0891b2" /><text
+                            x="895" y="105" text-anchor="middle" font-weight="700">JavaFX UI</text><text x="895" y="128"
+                            text-anchor="middle">Table / inspector</text>
+                    </g>
+                    <g stroke="#64748b" stroke-width="3" fill="none" marker-end="url(#arrow)">
+                        <path d="M170,110 L220,110" />
+                        <path d="M370,110 L420,110" />
+                        <path d="M570,110 L620,110" />
+                        <path d="M770,110 L820,110" />
+                    </g>
+                    <g font-family="Segoe UI" font-size="12" fill="#475569"><text x="80" y="180">Prompts / history
+                            events</text><text x="205" y="180">UTF-8 text with encoded fields</text><text x="420"
+                            y="180">Repository insertIfAbsent</text><text x="610" y="180">JDBC + prepared
+                            statements</text><text x="815" y="180">Live refresh every second</text></g>
+                </svg>
+            </section>
+
+            <section class="figure">
+                <div class="figure-title">Package and dependency relationship</div>
+                <svg viewBox="0 0 1000 330" role="img" aria-label="Package relationship diagram">
+                    <g font-family="Segoe UI" font-size="13">
+                        <rect x="20" y="20" rx="8" width="300" height="130" fill="#eff6ff" stroke="#3b82f6" /><text
+                            x="170" y="50" text-anchor="middle" font-weight="700">com.example.cmdlogger</text><text
+                            x="170" y="78" text-anchor="middle" font-weight="700">MainApp · Launcher</text><text x="170"
+                            y="102" text-anchor="middle">composition root / lifecycle</text>
+                        <rect x="20" y="180" rx="8" width="300" height="130" fill="#fff7ed" stroke="#ea580c" /><text
+                            x="170" y="210" text-anchor="middle" font-weight="700">com.example.cmdlogger.cli</text><text
+                            x="170" y="238" text-anchor="middle" font-weight="700">LogIngestorCli</text><text x="170"
+                            y="262" text-anchor="middle">--sync / --ingest-line</text>
+                        <rect x="350" y="20" rx="8" width="300" height="130" fill="#faf5ff" stroke="#9333ea" /><text
+                            x="500" y="50" text-anchor="middle" font-weight="700">com.example.cmdlogger.db</text><text
+                            x="500" y="78" text-anchor="middle" font-weight="700">CommandRecord ·
+                            CommandRepository</text><text x="500" y="102" text-anchor="middle">SQL / DTO / JDBC</text>
+                        <rect x="680" y="20" rx="8" width="300" height="130" fill="#f0fdf4" stroke="#16a34a" /><text
+                            x="830" y="50" text-anchor="middle" font-weight="700">com.example.cmdlogger.log</text><text
+                            x="830" y="78" text-anchor="middle" font-weight="700">CommandLogSyncService</text><text
+                            x="830" y="102" text-anchor="middle">Base64 / line parsing</text>
+                        <rect x="350" y="180" rx="8" width="300" height="130" fill="#ecfeff" stroke="#0891b2" /><text
+                            x="500" y="210" text-anchor="middle" font-weight="700">com.example.cmdlogger.ui</text><text
+                            x="500" y="238" text-anchor="middle" font-weight="700">MainController</text><text x="500"
+                            y="262" text-anchor="middle">JavaFX controls / CSS</text>
+                        <rect x="680" y="180" rx="8" width="300" height="130" fill="#f8fafc" stroke="#64748b" /><text
+                            x="830" y="210" text-anchor="middle" font-weight="700">External dependencies</text><text
+                            x="830" y="238" text-anchor="middle">JavaFX · SQLite JDBC · SLF4J</text><text x="830"
+                            y="262" text-anchor="middle">Maven plugins</text>
+                    </g>
+                    <g stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)">
+                        <path d="M320,85 L350,85" />
+                        <path d="M650,85 L680,85" />
+                        <path d="M500,150 L500,180" />
+                        <path d="M650,245 L680,245" />
+                        <path d="M320,245 L350,245" />
+                        <path d="M980,245 L830,245 L830,150" />
+                    </g>
+                </svg>
+            </section>
+
+            <div id="markdownContent" class="markdown"></div>
+            <noscript>
+                <div class="source-error">JavaScript is required to load and render
+                    <strong>TECHNICAL_DOCUMENTATION.md</strong>. The exact Markdown source is available through the
+                    “Open Markdown” link.
+                </div>
+            </noscript>
+        </article>
+    </main>
+
+    <script>
+        function escapeHtml(value) {
+            return value.replace(/[&<>]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]; });
+        }
+        function inline(value) {
+            return escapeHtml(value)
+                .replace(/`([^`]+)`/g, '<code>$1</code>')
+                .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+                .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+                .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+        }
+        function renderTable(lines, start) {
+            let rows = []; let i = start;
+            for (; i < lines.length && lines[i].includes('|'); i++) {
+                if (/^\s*\|?[- :|]+\|?\s*$/.test(lines[i])) continue;
+                rows.push(lines[i].trim().replace(/^\||\|$/g, '').split('|').map(v => v.trim()));
+            }
+            if (!rows.length) return { html: '', next: start };
+            let html = '<table><thead><tr>' + rows[0].map(v => ' <th>' + inline(v) + '</th>').join('') + '</tr></thead><tbody>';
+            for (let r = 1; r < rows.length; r++) html += '<tr>' + rows[r].map(v => ' <td>' + inline(v) + '</td>').join('') + '</tr>';
+            html += '</tbody></table>'; return { html, next: i };
+        }
+        function renderMarkdown(markdown) {
+            const lines = markdown.replace(/^\uFEFF/, '').split(/\r?\n/); let html = ''; let i = 0;
+            while (i < lines.length) {
+                const line = lines[i];
+                if (!line.trim()) { i++; continue; }
+                if (line.startsWith('```')) {
+                    const lang = (line.slice(3).trim() || 'text').toLowerCase(); let body = []; i++;
+                    while (i < lines.length && !lines[i].startsWith('```')) { body.push(lines[i]); i++; } i++;
+                    if (lang === 'mermaid') html += '<div class="mermaid-fallback"><pre class="mermaid">' + escapeHtml(body.join('\n')) + '</pre></div>';
+                    else html += '<pre><code>' + escapeHtml(body.join('\n')) + '</code></pre>'; continue;
+                }
+                if (/^#{1,6}[ \t]+/.test(line)) {
+                    const m = line.match(/^(#{1,6})[ \t]+(.*)$/);
+                    if (m) {
+                        const level = m[1].length;
+                        const text = m[2];
+                        const id = text.toLowerCase().replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+                        html += '<h' + level + ' id="' + id + '">' + inline(text) + '</h' + level + '>';
+                        i++; continue;
+                    }
+                }
+                if (/^\s*---\s*$/.test(line)) { html += '<hr>'; i++; continue; }
+                if (/^\s*>\s/.test(line)) { let p = []; while (i < lines.length && /^\s*>\s/.test(lines[i])) { p.push(lines[i].replace(/^\s*>\s?/, '')); i++; } html += '<blockquote>' + inline(p.join(' ')) + '</blockquote>'; continue; }
+                if (line.includes('|') && i + 1 < lines.length && lines[i + 1].includes('|')) { const t = renderTable(lines, i); if (t.html) { html += t.html; i = t.next; continue; } }
+                if (/^\s*[-*+]\s+/.test(line)) { let items = []; while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*[-*+]\s+/, '')); i++; } html += '<ul>' + items.map(v => ' <li>' + inline(v) + '</li>').join('') + '</ul>'; continue; }
+                if (/^\s*\d+[.)]\s+/.test(line)) { let items = []; while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*\d+[.)]\s+/, '')); i++; } html += '<ol>' + items.map(v => ' <li>' + inline(v) + '</li>').join('') + '</ol>'; continue; }
+                let p = [line]; i++; while (i < lines.length && lines[i].trim() && !/^#{1,6}\s/.test(lines[i]) && !lines[i].startsWith('```') && !/^\s*[-*+]\s+/.test(lines[i]) && !/^\s*\d+[.)]\s+/.test(lines[i]) && !/^\s*>\s/.test(lines[i]) && !lines[i].includes('|')) { p.push(lines[i]); i++; }
+                html += '<p>' + inline(p.join(' ')) + '</p>';
+            }
+            return html;
+        }
+
+        async function loadDocumentation() {
+            try {
+                const response = await fetch('TECHNICAL_DOCUMENTATION.md');
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                const markdown = await response.text();
+                document.getElementById('markdownContent').innerHTML = renderMarkdown(markdown);
+                buildToc();
+                loadMermaid();
+            } catch (error) {
+                document.getElementById('markdownContent').innerHTML = '<div class="source-error"><strong>The Markdown source could not be loaded in this browser context.</strong><br>Keep <code>technical documentation.html</code> next to <code>TECHNICAL_DOCUMENTATION.md</code>, or open it through a local HTTP server (for example <code>python -m http.server</code>).<br>Source: ' + escapeHtml(error.message) + '</div>';
+            }
+        }
+
+        function buildToc() {
+            const toc = document.getElementById('toc'); const headings = document.querySelectorAll('#markdownContent h2, #markdownContent h3'); toc.innerHTML = '';
+            headings.forEach(h => { const li = document.createElement('li'); const a = document.createElement('a'); a.href = '#' + h.id; a.textContent = h.textContent; if (h.tagName === 'H3') a.style.paddingLeft = '18px'; li.appendChild(a); toc.appendChild(li); });
+        }
+
+        function loadMermaid() {
+            const blocks = document.querySelectorAll('pre.mermaid'); if (!blocks.length) return;
+            const script = document.createElement('script'); script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js';
+            script.onload = function () { mermaid.initialize({ startOnLoad: false, theme: 'neutral' }); mermaid.run({ nodes: blocks }); }; document.head.appendChild(script);
+        }
+
+        document.getElementById('jumpTop').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+        document.getElementById('toggleToc').addEventListener('click', () => { const s = document.getElementById('sidebar'); s.style.display = s.style.display === 'none' ? 'block' : 'none'; });
+        loadDocumentation();
+    </script>
+</body>
+
+</html>
