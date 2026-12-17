@@ -687,7 +687,7 @@ This reads all existing log lines once. It is useful for recovery after the app 
 
 ### 11.5 Synchronization behavior
 
-The execution log is synchronized once during application startup. The catalog imports unprocessed execution records in the background. The catalog page can separately import `~/.bash_history` on demand. History and execution-record enrichment run in JavaFX tasks; documentation lookup tries local man pages, Git subcommand help, and cached `<command> --help` output with timeouts.
+The execution log is synchronized once during application startup. The catalog imports unprocessed execution records in the background. The catalog page can separately import `~/.bash_history` on demand. History and execution-record enrichment run in JavaFX tasks; documentation lookup tries local man pages, Git subcommand help, and cached `<command> --help` output with timeouts. Man summaries use the complete first paragraph from `DESCRIPTION`, falling back to the `NAME` entry.
 
 There is no timer-driven UI refresh. The header **Sync** button, **Ctrl+R**, and Execution Log's **Sync Log Now** button invoke the same guarded sync action. It updates the log, enriches newly recorded commands, and refreshes the active page without resetting catalog lists or tree expansion.
 
@@ -725,7 +725,7 @@ The All Commands page groups entries under `BASH` or `GIT`, then by subcategory/
 
 ### 12.7 Execution log
 
-The Execution Log page restores the date-based history browser with a `DatePicker`, time/period/command/working-directory table, and a scrollable inspector. **Sync Log Now** calls the same global sync action as the header button and Ctrl+R; it reloads the selected date and enriches new rows into catalog entries. Sync controls are disabled while a sync is running, and the status line reports progress and the result. There is no timer-based refresh.
+The Execution Log page restores the date-based history browser with a `DatePicker`, time/period/command/working-directory table, and a scrollable inspector. Each row has Copy and Delete actions; Delete confirms before removing the SQLite row and updating the visible list while preserving another selected row. **Sync Log Now** calls the same global sync action as the header button and Ctrl+R; it reloads the selected date and enriches new rows into catalog entries. Sync controls are disabled while a sync is running, and the status line reports progress and the result. There is no timer-based refresh.
 
 ### 12.8 Clipboard
 

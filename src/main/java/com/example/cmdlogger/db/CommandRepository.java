@@ -148,6 +148,16 @@ public class CommandRepository {
         return results;
     }
 
+    public boolean deleteById(long id) {
+        String sql = "DELETE FROM commands WHERE id = ?";
+        try (Connection conn = getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to delete command record " + id + " from SQLite", e);
+        }
+    }
+
     public int countByDate(LocalDate date) {
         String sql = "SELECT COUNT(*) FROM commands WHERE log_date = ?;";
         try (Connection conn = getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {

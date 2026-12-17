@@ -67,13 +67,16 @@ public class BashHistoryAdapter {
 
         String subcommand = findSubcommand(command, baseCommand);
         String manText = getManPageText(baseCommand);
-        String subcommandText = baseCommand.equalsIgnoreCase("git") && !subcommand.isBlank()
-                ? getGitHelpText(subcommand) : "";
+        String subcommandText = subcommand.isBlank()
+                ? "" : getSubcommandHelpText(baseCommand, subcommand);
         String helpText = getCommandHelpText(baseCommand);
 
         String summary = extractManSummary(subcommandText);
         if (summary.isBlank()) {
             summary = extractManSummary(manText);
+        }
+        if (summary.isBlank()) {
+            summary = extractHelpSummary(subcommandText, subcommand);
         }
         if (summary.isBlank()) {
             summary = extractHelpSummary(helpText, subcommand);
@@ -168,6 +171,13 @@ public class BashHistoryAdapter {
         return text;
     }
 
+    private String getSubcommandHelpText(String command, String subcommand) {
+        if (command.equalsIgnoreCase("git")) {
+            return getGitHelpText(subcommand);
+        }
+        return getCachedOutput(List.of(command, subcommand, "--help"));
+    }
+
     private String getCommandHelpText(String command) {
         return getCachedOutput(List.of(command, "--help"));
     }
@@ -221,58 +231,124 @@ public class BashHistoryAdapter {
             return "";
         }
         String[] lines = text.split("\\R");
-        boolean inName = false;
+        String description = extractDescriptionParagraph(lines);
+        if (!description.isBlank()) {
+            return description;
+        }
+        return extractNameDescription(lines);
+    }
+
+    private String extractDescriptionParagraph(String[] lines) {
         boolean inDescription = false;
-        for (String line : lines) {
+        for (int index = 0; index < lines.length; index++) {
+            String line = lines[index];
             String trimmed = line.trim();
             String heading = trimmed.toUpperCase(Locale.ROOT);
             if (heading.equals("NAME")) {
-                inName = true;
                 inDescription = false;
                 continue;
             }
             if (heading.equals("DESCRIPTION")) {
-                inName = false;
                 inDescription = true;
                 continue;
             }
-            if (isSectionHeading(trimmed)) {
-                inName = false;
-                inDescription = false;
+            if (inDescription && isSectionHeading(trimmed)) {
+                return "";
             }
 
-            if (inName) {
-                int separator = trimmed.indexOf(" - ");
-                if (separator >= 0 && separator + 3 < trimmed.length()
-                        && !looksLikeFailureText(trimmed)) {
-                    return conciseSummary(trimmed.substring(separator + 3));
-                }
-            }
             if (inDescription && isDescriptiveLine(trimmed)) {
-                return conciseSummary(trimmed);
+                return collectParagraph(lines, index, trimmed);
             }
         }
         return "";
+    }
+
+    private String extractNameDescription(String[] lines) {
+        boolean inName = false;
+        for (int index = 0; index < lines.length; index++) {
+            String trimmed = lines[index].trim();
+            if (trimmed.equalsIgnoreCase("NAME")) {
+                inName = true;
+                continue;
+            }
+            if (inName && isSectionHeading(trimmed)) {
+                break;
+            }
+            if (!inName || trimmed.isBlank() || looksLikeFailureText(trimmed)) {
+                continue;
+            }
+            int separator = trimmed.indexOf(" - ");
+            if (separator >= 0 && separator + 3 < trimmed.length()) {
+                String nameDescription = trimmed.substring(separator + 3);
+                return collectParagraph(lines, index, nameDescription);
+            }
+        }
+        return "";
+    }
+
+    private String collectParagraph(String[] lines, int startIndex, String firstLine) {
+        StringBuilder paragraph = new StringBuilder(firstLine.trim());
+        for (int index = startIndex + 1; index < lines.length; index++) {
+            String trimmed = lines[index].trim();
+            if (trimmed.isBlank() || isSectionHeading(trimmed)
+                    || isOptionStart(trimmed) || looksLikeFailureText(trimmed)) {
+                break;
+            }
+            paragraph.append(' ').append(trimmed);
+        }
+        return normalizeWhitespace(paragraph.toString());
+    }
+
+    private boolean isOptionStart(String line) {
+        if (line.length() < 2 || line.charAt(0) != '-') {
+            return false;
+        }
+        if (line.charAt(1) == '-') {
+            return line.length() > 2 && Character.isLetterOrDigit(line.charAt(2));
+        }
+        return Character.isLetter(line.charAt(1));
+    }
+
+    private String normalizeWhitespace(String text) {
+        StringBuilder normalized = new StringBuilder();
+        boolean previousWasSpace = true;
+        for (int i = 0; i < text.length(); i++) {
+            char character = text.charAt(i);
+            if (Character.isWhitespace(character)) {
+                if (!previousWasSpace) {
+                    normalized.append(' ');
+                }
+                previousWasSpace = true;
+            } else {
+                normalized.append(character);
+                previousWasSpace = false;
+            }
+        }
+        return normalized.toString().trim();
     }
 
     private String extractHelpSummary(String text, String subcommand) {
         if (text.isBlank()) {
             return "";
         }
-        String firstDescription = "";
-        for (String line : text.split("\\R")) {
-            String trimmed = line.trim();
+        String[] lines = text.split("\\R");
+        int firstDescriptionIndex = -1;
+        for (int index = 0; index < lines.length; index++) {
+            String trimmed = lines[index].trim();
             if (!isDescriptiveLine(trimmed)) {
                 continue;
             }
             if (!subcommand.isBlank() && containsSubcommandDescription(trimmed, subcommand)) {
-                return conciseSummary(trimmed);
+                return collectParagraph(lines, index, trimmed);
             }
-            if (firstDescription.isBlank()) {
-                firstDescription = trimmed;
+            if (firstDescriptionIndex < 0) {
+                firstDescriptionIndex = index;
             }
         }
-        return conciseSummary(firstDescription);
+        if (firstDescriptionIndex < 0) {
+            return "";
+        }
+        return collectParagraph(lines, firstDescriptionIndex, lines[firstDescriptionIndex].trim());
     }
 
     private boolean containsSubcommandDescription(String line, String subcommand) {
@@ -351,33 +427,6 @@ public class BashHistoryAdapter {
         return hasLetter;
     }
 
-    private String conciseSummary(String text) {
-        StringBuilder normalized = new StringBuilder();
-        boolean previousWasSpace = true;
-        for (int i = 0; i < text.length(); i++) {
-            char character = text.charAt(i);
-            if (Character.isWhitespace(character)) {
-                if (!previousWasSpace) {
-                    normalized.append(' ');
-                }
-                previousWasSpace = true;
-            } else {
-                normalized.append(character);
-                previousWasSpace = false;
-            }
-        }
-        String cleaned = normalized.toString().trim();
-        if (cleaned.length() > 240) {
-            int sentenceEnd = cleaned.indexOf(". ");
-            if (sentenceEnd > 0 && sentenceEnd < 240) {
-                cleaned = cleaned.substring(0, sentenceEnd + 1);
-            } else {
-                cleaned = cleaned.substring(0, 237) + "...";
-            }
-        }
-        return cleaned;
-    }
-
     private String findFlagExplanations(String command, List<String> flags, String documentation) {
         if (flags.isEmpty()) {
             return "No option flags were present in this command.";
@@ -398,7 +447,7 @@ public class BashHistoryAdapter {
         for (int pass = 0; pass < 2; pass++) {
             for (int index = 0; index < lines.length; index++) {
                 String trimmed = lines[index].trim();
-                boolean optionLine = trimmed.startsWith("-");
+                boolean optionLine = isOptionStart(trimmed);
                 if ((pass == 0 && !optionLine) || (pass == 1 && optionLine)
                         || !containsOption(lines[index], flag) || trimmed.isBlank()
                         || trimmed.startsWith(command + " ") || isSectionHeading(trimmed)
@@ -406,16 +455,7 @@ public class BashHistoryAdapter {
                         || trimmed.toLowerCase(Locale.ROOT).startsWith("usage")) {
                     continue;
                 }
-
-                String explanation = trimmed;
-                if (index + 1 < lines.length) {
-                    String continuation = lines[index + 1].trim();
-                    if (!continuation.isBlank() && !continuation.startsWith("-")
-                            && !isSectionHeading(continuation)) {
-                        explanation += " " + continuation;
-                    }
-                }
-                return conciseSummary(explanation);
+                return collectParagraph(lines, index, trimmed);
             }
         }
         return "";

@@ -14,6 +14,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Parent;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TableCell;
@@ -201,23 +202,40 @@ public class ExecutionLogPage {
                 new javafx.beans.property.SimpleStringProperty(cell.getValue().getWorkingDir()));
 
         TableColumn<CommandRecord, Void> action = new TableColumn<>("ACTION");
-        action.setMaxWidth(85);
+        action.setMinWidth(145);
+        action.setMaxWidth(155);
         action.setCellFactory(column -> new TableCell<>() {
             private final Button copyButton = new Button("Copy");
+            private final Button deleteButton = new Button("Delete");
+            private final HBox actions = new HBox(4, copyButton, deleteButton);
 
             {
                 copyButton.setOnAction(event -> {
-                    int rowIndex = getIndex();
-                    if (rowIndex >= 0 && rowIndex < getTableView().getItems().size()) {
-                        copyCommand(getTableView().getItems().get(rowIndex).getCommandText());
+                    CommandRecord record = currentRecord();
+                    if (record != null) {
+                        copyCommand(record.getCommandText());
                     }
                 });
+                deleteButton.setOnAction(event -> {
+                    CommandRecord record = currentRecord();
+                    if (record != null) {
+                        deleteRecord(record);
+                    }
+                });
+            }
+
+            private CommandRecord currentRecord() {
+                int rowIndex = getIndex();
+                if (rowIndex < 0 || rowIndex >= getTableView().getItems().size()) {
+                    return null;
+                }
+                return getTableView().getItems().get(rowIndex);
             }
 
             @Override
             protected void updateItem(Void item, boolean empty) {
                 super.updateItem(item, empty);
-                setGraphic(empty ? null : copyButton);
+                setGraphic(empty ? null : actions);
             }
         });
 
@@ -366,7 +384,7 @@ public class ExecutionLogPage {
             }
         }
 
-        countLabel.setText(displayedRows.size() + " execution record(s) on " + requestedDate);
+        updateCountLabel(requestedDate);
         if (selectedId >= 0) {
             int selectedIndex = indexOfRecord(selectedId);
             if (selectedIndex >= 0) {
@@ -383,6 +401,53 @@ public class ExecutionLogPage {
             }
         }
         return -1;
+    }
+
+    private void deleteRecord(CommandRecord record) {
+        Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION);
+        confirmation.setTitle("Delete execution record");
+        confirmation.setHeaderText(null);
+        confirmation.setContentText("Delete execution record #" + record.getId() + "?\n\n"
+                + record.getCommandText());
+        if (view.getScene() != null) {
+            confirmation.initOwner(view.getScene().getWindow());
+        }
+        if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) {
+            return;
+        }
+
+        try {
+            if (!repository.deleteById(record.getId())) {
+                statusUpdater.accept("Execution record #" + record.getId() + " was not found.");
+                return;
+            }
+        } catch (RuntimeException exception) {
+            statusUpdater.accept("Could not delete execution record #" + record.getId() + ".");
+            showError(exception.getMessage());
+            return;
+        }
+
+        long selectedId = selectedRecordId();
+        table.getSelectionModel().clearSelection();
+        int rowIndex = indexOfRecord(record.getId());
+        if (rowIndex >= 0) {
+            displayedRows.remove(rowIndex);
+        }
+        updateCountLabel(datePicker.getValue());
+
+        if (selectedId == record.getId()) {
+            showInspector(null);
+        } else if (selectedId >= 0) {
+            int selectedIndex = indexOfRecord(selectedId);
+            if (selectedIndex >= 0) {
+                table.getSelectionModel().select(selectedIndex);
+            }
+        }
+        statusUpdater.accept("Deleted execution record #" + record.getId() + ".");
+    }
+
+    private void updateCountLabel(LocalDate date) {
+        countLabel.setText(displayedRows.size() + " execution record(s) on " + date);
     }
 
     private long selectedRecordId() {
