@@ -3,16 +3,19 @@ package com.example.cmdlogger;
 import java.nio.file.Path;
 
 import com.example.cmdlogger.cli.LogIngestorCli;
+import com.example.cmdlogger.catalog.BashHistoryAdapter;
+import com.example.cmdlogger.catalog.CommandEntryRepository;
+import com.example.cmdlogger.catalog.CommandStore;
 import com.example.cmdlogger.db.CommandRepository;
 import com.example.cmdlogger.log.CommandLogSyncService;
 import com.example.cmdlogger.ui.MainController;
 
-import javafx.animation.KeyFrame;
-import javafx.animation.Timeline;
 import javafx.application.Application;
 import javafx.scene.Scene;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyCodeCombination;
+import javafx.scene.input.KeyCombination;
 import javafx.stage.Stage;
-import javafx.util.Duration;
 
 public class MainApp extends Application {
 
@@ -40,24 +43,26 @@ public class MainApp extends Application {
         // Sync existing log lines into SQLite on startup
         syncService.syncLogFile(logPath);
 
-        MainController controller = new MainController(repository, syncService, logPath, dbPath);
+        CommandStore store = CommandStore.getInstance();
+        store.initialize(new CommandEntryRepository(dbPath));
+        Path historyPath = Path.of(System.getProperty("user.home"), ".bash_history");
+        MainController controller = new MainController(store, new BashHistoryAdapter(), historyPath,
+                repository, syncService, logPath);
         Scene scene = new Scene(controller.createRoot(), 1160, 760);
+        scene.getAccelerators().put(
+                new KeyCodeCombination(KeyCode.R, KeyCombination.CONTROL_DOWN),
+                controller::syncAll);
 
         var cssUrl = MainApp.class.getResource("/com/example/cmdlogger/styles.css");
         if (cssUrl != null) {
             scene.getStylesheets().add(cssUrl.toExternalForm());
         }
 
-        stage.setTitle("Linux Command History Logger — SQLite Viewer");
-        stage.setMinWidth(900);
+        stage.setTitle("Command & Workflow Lookup");
+        stage.setMinWidth(800);
         stage.setMinHeight(600);
         stage.setScene(scene);
         stage.show();
-
-        Timeline liveRefresh = new Timeline(new KeyFrame(Duration.seconds(1), event -> controller.refreshSelectedDate()));
-        liveRefresh.setCycleCount(Timeline.INDEFINITE);
-        liveRefresh.play();
-        stage.setOnCloseRequest(event -> liveRefresh.stop());
     }
 
     public static void main(String[] args) {

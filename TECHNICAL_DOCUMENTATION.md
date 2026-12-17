@@ -12,7 +12,7 @@
 
 ## 1. Executive Summary
 
-JavaFX Command History Logger is a desktop application that captures interactive shell commands, stores them in an append-oriented text log, imports entries into a SQLite database, and presents the commands in a JavaFX table with date navigation, filtering, working-directory details, timestamps, and clipboard actions.
+The application keeps the existing local shell execution log and adds a reusable command catalog. The catalog is searchable, grouped into Git and Bash entries, supports editing and clipboard use, and persists descriptions, flag details, usage counts, and recency in SQLite.
 
 The system has two cooperating subsystems:
 
@@ -35,10 +35,12 @@ The application is not an operating-system-wide process monitor. It can only obs
 - Preserve command text and working-directory text without shell-shell line corruption.
 - Maintain a human-readable, shell-independent append log.
 - Import log records into SQLite with duplicate protection.
-- Allow browsing commands chronologically by execution date.
-- Support text search across command text and working directory.
-- Provide a detailed inspector and clipboard copy actions.
-- Support a one-time synchronization and a periodic live synchronization.
+- Maintain the original shell execution log and its SQLite archive.
+- Search and browse reusable Bash and Git command entries.
+- Edit command details and copy commands to the local clipboard.
+- Import local Bash history without reading its timestamp markers.
+- Synchronize the execution log at startup or by an explicit action; do not poll it from the UI.
+- Enrich execution-log commands with local man-page details and make them searchable in the catalog.
 
 ### 2.2 Non-functional goals
 
@@ -94,6 +96,14 @@ javafx-cmd-logger/
 ├── src/main/java/com/example/cmdlogger/
 │   ├── Launcher.java
 │   ├── MainApp.java
+│   ├── catalog/
+│   │   ├── BashEntry.java
+│   │   ├── BashHistoryAdapter.java
+│   │   ├── CommandEntry.java
+│   │   ├── CommandEntryRepository.java
+│   │   ├── CommandFactory.java
+│   │   ├── CommandStore.java
+│   │   └── GitEntry.java
 │   ├── cli/LogIngestorCli.java
 │   ├── db/CommandRecord.java
 │   ├── db/CommandRepository.java
@@ -123,9 +133,14 @@ flowchart LR
     REPO -->|JDBC| SQLITE[(commands.db / SQLite)]
 
     APP[MainApp] --> CONTROLLER[MainController]
-    CONTROLLER --> REPO
-    CONTROLLER --> SYNC
-    CONTROLLER --> TABLE[JavaFX Table / Inspector]
+    CONTROLLER --> STORE[CommandStore singleton]
+    STORE --> CATALOG_REPO[CommandEntryRepository]
+    CATALOG_REPO -->|JDBC| SQLITE
+    CONTROLLER --> SEARCH[Search / Create / All Commands]
+    SEARCH --> DETAIL[Command Detail]
+    HISTORY[~/.bash_history] --> ADAPTER[BashHistoryAdapter]
+    ADAPTER -->|cached local lookups| MAN[man and command help]
+    ADAPTER --> STORE
 
     CLI[LogIngestorCli] --> SYNC
     SYNC --> REPO
@@ -140,6 +155,7 @@ The source code follows a practical package-based separation:
 - `com.example.cmdlogger`: application entry point and JavaFX lifecycle.
 - `com.example.cmdlogger.cli`: command-line operations.
 - `com.example.cmdlogger.db`: persistence and record mapping.
+- `com.example.cmdlogger.catalog`: command-entry model, factory, singleton store, SQLite catalog repository, and bash-history adapter.
 - `com.example.cmdlogger.log`: log parsing and synchronization.
 - `com.example.cmdlogger.ui`: JavaFX presentation and interaction.
 
@@ -160,12 +176,13 @@ This is not a framework-heavy MVC implementation. It is more accurately a small 
 2. Resolve the SQLite database path.
 3. Construct `CommandRepository`.
 4. Construct `CommandLogSyncService` around the repository.
-5. Construct `MainController` with repository, service, and paths.
-6. Build the JavaFX scene graph.
-7. Load CSS.
-8. Start a one-second JavaFX timeline that performs synchronization and refresh.
+5. Synchronize existing execution-log lines once at startup.
+6. Initialize the `CommandStore` with `CommandEntryRepository`.
+7. Construct `MainController` with the store, log repository, sync service, and local history adapter.
+8. Build the JavaFX scene graph and load CSS.
+9. Import previously stored execution records to the catalog in a background task.
 
-This composition makes database and synchronization classes independent of JavaFX, while `MainController` owns UI state and JavaFX controls.
+There is no periodic UI refresh. The catalog changes only in response to user actions, so list selection and scroll position are not reset by a timer.
 
 ---
 
@@ -335,15 +352,14 @@ It prevents Java launcher internals from treating `MainApp` as the direct execut
 `MainApp` inherits from `javafx.application.Application`.
 
 Responsibilities:
-
 - Define default data paths.
 - Read optional JVM system properties.
 - Construct the repository and synchronization service.
 - Synchronize the existing log file on startup.
+- Initialize the singleton command catalog store.
 - Construct the JavaFX scene.
 - Load CSS.
 - Configure window dimensions and title.
-- Start live refresh.
 - Route CLI arguments before starting JavaFX.
 
 The JavaFX application entry point is `MainApp.start(Stage)`. The static `main(String[])` method delegates to `launch(args)` after CLI argument handling.
@@ -388,9 +404,9 @@ Each class exposes deliberate behavior while hiding implementation fields.
 
 Examples:
 
-- `CommandRecord` keeps its fields private and exposes getters.
+- `CommandRecord` and `CommandEntry` keep their data private and expose deliberate accessors.
 - `CommandRepository` keeps `jdbcUrl` private and exposes date/count/query/insert operations.
-- `MainController` keeps UI controls and collections private and exposes `createRoot()` and `refreshSelectedDate()`.
+- `MainController` keeps UI controls and collections private and exposes `createRoot()`.
 - `CommandLogSyncService` keeps repository composition private and exposes synchronization operations.
 
 ### 9.2 Composition
@@ -399,19 +415,23 @@ Composition is used instead of inheritance for application collaboration:
 
 - `MainApp` creates `CommandRepository` and `CommandLogSyncService`.
 - `CommandLogSyncService` contains a `CommandRepository`.
-- `MainController` contains the synchronization service and repository.
+- `MainController` uses the singleton `CommandStore`.
+- `CommandStore` contains `CommandEntryRepository` and owns the observable catalog list.
+- `BashHistoryAdapter` turns local history lines into entries through `CommandFactory`.
 
 This follows loose composition and allows database logic to operate outside JavaFX.
 
 ### 9.3 Inheritance
 
-The major inheritance example is:
+Catalog entries use a direct inheritance hierarchy:
 
 ```java
-public class MainApp extends Application
+abstract class CommandEntry
+class GitEntry extends CommandEntry
+class BashEntry extends CommandEntry
 ```
 
-`MainApp` inherits JavaFX application lifecycle behavior and implements `start(Stage)`.
+The base class stores shared command data. The concrete classes supply the entry type, subcategory, base command, and their summary/detail formats. `MainApp` also extends JavaFX `Application` to provide the application lifecycle.
 
 JavaFX control classes are also inherited internally through JavaFX API implementations, although the project does not create custom control subclasses.
 
@@ -423,7 +443,7 @@ Abstraction appears at operation boundaries:
 - The synchronization service asks the repository to insert records instead of exposing JDBC details.
 - `MainApp` delegates CLI handling to `LogIngestorCli`.
 
-No explicit Java interface or abstract class is currently used for repositories or services. This is an extension opportunity rather than a missing requirement.
+`CommandEntry` is an explicit abstract class: UI code can display either concrete subtype through the same shared API without checking each field separately.
 
 ### 9.5 Records
 
@@ -445,22 +465,17 @@ Records provide immutable data carriers with automatic constructor, accessors, `
 
 ### 9.7 Polymorphism
 
-Polymorphism is mainly implicit through JavaFX and collection APIs:
+`GitEntry` and `BashEntry` override the abstract formatting and type methods. The detail and list pages call these methods through a `CommandEntry` reference, so each subtype supplies its own behavior.
 
-- `MainApp` behaves as a JavaFX `Application` where the JavaFX runtime requires that contract.
-- JavaFX callback/listeners and event handlers implement behavior through functional interfaces.
-- `TableColumn`, `ObservableList`, and `FilteredList` expose polymorphic collection/control behavior through JavaFX APIs.
+`CommandFactory` constructs the appropriate concrete class; UI code does not scatter subtype constructors throughout the application.
 
 ### 9.8 Generics
 
 Generics are used throughout:
 
-- `TableView<CommandRecord>`
-- `TableColumn<CommandRecord, String>`
-- `ObservableList<CommandRecord>`
-- `FilteredList<CommandRecord>`
-- `List<CommandRecord>`
-- `TableView` event callbacks
+- `ObservableList<CommandEntry>` for the singleton catalog.
+- `List<CommandEntry>` for SQLite query results and history imports.
+- JavaFX `ListView<CommandEntry>` and `TreeView<String>` for the searchable feed and type/category hierarchy.
 
 Generics enforce compile-time record/control type safety and eliminate casts.
 
@@ -470,9 +485,7 @@ Generics enforce compile-time record/control type safety and eliminate casts.
 - `ArrayList` is the repository's concrete result list.
 - `ObservableList` enables JavaFX UI observation.
 - `FXCollections.observableArrayList()` creates a JavaFX observable list.
-- `FilteredList` provides search filtering without a second database query.
-- `masterCommands` is the complete date result.
-- `filteredCommands` is the derived/search view.
+- The controller builds the visible search results from the store's recency-ordered entries.
 
 ### 9.10 Exception handling
 
@@ -507,11 +520,9 @@ Java features include:
 Callbacks are used for:
 
 - JavaFX button actions.
-- DatePicker listeners.
 - Search TextField listeners.
-- Table selection listeners.
-- JavaFX timeline events.
-- Table-copy button actions.
+- List and tree selection actions.
+- Clipboard, edit, delete, and import actions.
 
 Lambdas reduce callback boilerplate but are not used as a substitute for testable controller methods.
 
@@ -613,7 +624,7 @@ PRAGMA busy_timeout=5000;
 | NORMAL | Balanced durability and write performance |
 | `busy_timeout` | Wait up to five seconds when SQLite is busy |
 
-WAL improves concurrent access from live refresh and shell ingestion but also creates runtime WAL/SHM sidecars in the database directory when active.
+WAL improves concurrent access from SQLite readers and shell ingestion but also creates runtime WAL/SHM sidecars in the database directory when active.
 
 ### 10.6 Record mapping
 
@@ -674,34 +685,15 @@ syncService.syncLogFile(logPath);
 
 This reads all existing log lines once. It is useful for recovery after the app was closed or for shell ingestion that does not immediately synchronize.
 
-### 11.5 Live synchronization
+### 11.5 Synchronization behavior
 
-A JavaFX `Timeline` fires every second:
+The execution log is synchronized once during application startup. The catalog imports unprocessed execution records in the background. The catalog page can separately import `~/.bash_history` on demand. History and execution-record enrichment run in JavaFX tasks; documentation lookup tries local man pages, Git subcommand help, and cached `<command> --help` output with timeouts.
 
-```java
-new KeyFrame(Duration.seconds(1), event -> controller.refreshSelectedDate())
-```
-
-The controller calls:
-
-```java
-syncService.syncLogFile(logPath);
-loadCommandsForDate(datePicker.getValue());
-```
-
-This provides near-real-time GUI updates but rereads and reparses the entire log every second.
+There is no timer-driven UI refresh. The header **Sync** button, **Ctrl+R**, and Execution Log's **Sync Log Now** button invoke the same guarded sync action. It updates the log, enriches newly recorded commands, and refreshes the active page without resetting catalog lists or tree expansion.
 
 ### 11.6 Performance implications
 
-For small user history files, this design is acceptable. It becomes increasingly inefficient as the log grows because it:
-
-- Reads the complete file each second.
-- Decodes every line.
-- Opens a SQLite connection for every valid line.
-- Requeries by date for the selected date.
-- Rebuilds JavaFX filtered collection state.
-
-A production-grade extension should maintain a log offset or end-of-file position and ingest only new lines.
+The startup synchronization reads the complete execution log and opens a SQLite connection for each valid line. This may take time for large logs; a future optimization could track a file offset and batch inserts. Bash-history import is also performed once per explicit request rather than continuously.
 
 ---
 
@@ -709,79 +701,37 @@ A production-grade extension should maintain a log offset or end-of-file positio
 
 ### 12.1 Root layout
 
-`MainController.createRoot()` builds:
-
-- `BorderPane` root.
-- Top section containing title/header and filter toolbar.
-- Vertical `SplitPane` containing table and inspector.
-- Bottom status bar.
-
-The window is 1160×760 pixels with minimum 900×600 dimensions.
+`MainController.createRoot()` builds a navigation header, one active page, and a status line. The window is 1160×760 pixels with minimum 800×600 dimensions.
 
 ### 12.2 Header
 
-The header shows:
+The navigation header opens Execution Log, Search & Recency, Create Entry, and All Commands, in that order. Execution Log is the landing page. A shared Back button returns to the preceding page, and the form and catalog views are retained when navigating away.
 
-- Application title.
-- A green exit-status badge.
-- SQLite database filename hint.
+### 12.3 Search and recency
 
-Because the database currently does not persist exit status, the badge is presentational rather than a dynamically derived field.
+The search page shows newest additions first. Search matches title, command text, type, subcategory, and description. Each result has a command line and a metadata line with the latest execution date/time/directory, entry type, and usage counts. Each result can be opened or copied; opening and copying update persisted app-usage and access counters.
 
-### 12.3 Filter toolbar
+### 12.4 Create and import
 
-Controls:
+The create page accepts type, title, command, subcategory, description, flags, and notes. `CommandFactory` validates and normalizes entries, and duplicate commands are reported before insertion. The history import button adapts local `~/.bash_history` lines and looks up local man-page summaries and option text. Git commands also use local subcommand help, while missing or incomplete man-page results fall back to cached `<command> --help` output.
 
-- Previous-day button.
-- DatePicker.
-- Next-day button.
-- Today button.
-- Morning-to-night ordering hint.
-- Search TextField.
-- Manual synchronization button.
+### 12.5 Detail and editing
 
-Date changes trigger a database query and collection refresh.
+The same detail page is opened from search and the All Commands tree. It shows the full command, summary, flags, subcategory, notes, history occurrences, and app uses. Edit saves changes to SQLite; Delete removes an entry after confirmation. Text areas wrap and scroll for long details.
 
-### 12.4 Table
+### 12.6 Hierarchical catalog
 
-The table uses a `TableView<CommandRecord>` and contains:
+The All Commands page groups entries under `BASH` or `GIT`, then by subcategory/workflow area. Selecting a command opens the shared detail page.
 
-| Column | Value |
-|---|---|
-| `#` | SQLite record ID |
-| TIME | 24-hour time |
-| PERIOD | Morning/Afternoon/Evening/Night/Local |
-| EXECUTED COMMAND | Command text |
-| WORKING DIRECTORY | Working directory |
-| ACTION | Copy-button action |
+### 12.7 Execution log
 
-### 12.5 Filtering
+The Execution Log page restores the date-based history browser with a `DatePicker`, time/period/command/working-directory table, and a scrollable inspector. **Sync Log Now** calls the same global sync action as the header button and Ctrl+R; it reloads the selected date and enriches new rows into catalog entries. Sync controls are disabled while a sync is running, and the status line reports progress and the result. There is no timer-based refresh.
 
-`FilteredList` predicates on:
+### 12.8 Clipboard
 
-- Command text containing search text.
-- Working directory containing search text.
+JavaFX `Clipboard` and `ClipboardContent` copy command text. A status message confirms the copy.
 
-Search matching is case-insensitive through `toLowerCase()` and is applied in memory.
-
-### 12.6 Inspector
-
-Selecting a row updates:
-
-- SQLite ID.
-- ISO timestamp.
-- Working directory.
-- Local date and period.
-- Full command text.
-- Reconstructed encoded raw-log field.
-
-The raw-log reconstruction always writes exit code `0`. This is inconsistent with arbitrary shell exit status and should be corrected before a future UI/API model publishes exit status.
-
-### 12.7 Clipboard
-
-JavaFX `Clipboard` and `ClipboardContent` copy command text. JavaFX clipboard feedback is a temporary status string in the inspector pane.
-
-### 12.8 CSS
+### 12.9 CSS
 
 File: `src/main/resources/com/example/cmdlogger/styles.css`
 
@@ -791,17 +741,15 @@ CSS controls:
 - Top bar and status bar.
 - Typography.
 - Buttons.
-- Table/inspector styling.
+- Search result, catalog, form, and detail-page styling.
 - Monospace fields.
 - Badge and empty-state styles.
 
 CSS is loaded at runtime from the classpath.
 
-### 12.9 JavaFX threading
+### 12.10 JavaFX threading
 
-The live timeline callback executes on JavaFX application thread scheduling. It performs SQLite I/O synchronously on that thread. If the database grows large, the UI could become blocked.
-
-A robust extension should move database synchronization to a Java `Task`, `ExecutorService`, or Virtual Thread and update observable state using `Platform.runLater(...)`.
+Local history reading, execution-log queries, and man-page lookup run in a JavaFX `Task`; resulting entries are added to the observable catalog on the JavaFX application thread. Normal catalog edits are local SQLite operations initiated by user actions.
 
 ---
 
@@ -817,15 +765,9 @@ org.openjfx:javafx-controls:21.0.4
 
 Used for:
 
-- `Application`
-- `Stage`
-- `Scene`
-- `TableView`
-- `TableColumn`
-- `DatePicker`
-- `TextField`
-- `TextArea`
-- Buttons, labels, split panes, layout containers
+- `Application`, `Stage`, and `Scene`.
+- `ListView`, `TreeView`, `TextField`, and `TextArea`.
+- Buttons, labels, scroll panes, and layout containers.
 
 Why: JavaFX provides a full local desktop UI toolkit and CSS styling without embedding a browser or external web framework.
 
@@ -1158,50 +1100,53 @@ This permanently deletes command history.
 ```mermaid
 sequenceDiagram
     participant User
-    participant Shell
-    participant Log as commands.log
-    participant Timeline
-    participant Sync as CommandLogSyncService
-    participant Repo as CommandRepository
+    participant BashHistory
+    participant Adapter as BashHistoryAdapter
+    participant Man as Local man pages
+    participant Factory as CommandFactory
+    participant Store as CommandStore
+    participant Repo as CommandEntryRepository
     participant DB as SQLite
     participant UI as MainController
 
-    User->>Shell: Enter command
-    Shell->>Log: Append tab-separated Base64 line
-    Timeline->>Sync: syncLogFile(logPath)
-    Sync->>Log: Read line
-    Sync->>Sync: Split fields and decode Base64
-    Sync->>Repo: insertIfAbsent(...)
-    Repo->>DB: INSERT OR IGNORE
-    Timeline->>UI: refreshSelectedDate()
-    UI->>Repo: findByDateAscending(date)
-    Repo->>DB: SELECT and ORDER BY timestamp
-    UI->>User: Display table row
+    User->>UI: Import Bash history
+    UI->>Adapter: readHistory(~/.bash_history)
+    Adapter->>BashHistory: Read raw command lines
+    Adapter->>Man: Query each base command (cached, timed)
+    Adapter->>Factory: Create typed entry
+    Factory-->>Adapter: GitEntry or BashEntry
+    Adapter-->>UI: Return imported entries
+    UI->>Store: Add entries and occurrences
+    Store->>Repo: Save catalog state
+    Repo->>DB: INSERT or UPDATE
+    UI->>User: Show updated command catalog
 ```
 
-### 16.2 Manual sync flow
+### 16.2 Command create and detail flow
 
-1. User presses **Sync Log File**.
-2. `MainController` calls `syncService.syncLogFile(logPath)`.
-3. All log lines are read.
-4. The service decodes and forwards valid entries.
-5. SQLite ignores duplicates.
-6. UI reloads the selected date.
-7. Status text reports inserted and duplicate/skipped counts.
+1. The create page passes form values to `CommandFactory`.
+2. `CommandStore` checks the normalized command key for duplicates.
+3. `CommandEntryRepository` saves the entry in SQLite.
+4. Search or the All Commands tree opens the shared detail page.
+5. Access and copy actions update counters and `lastAccessedSeq`.
 
-### 16.3 Periodic sync flow
+### 16.3 Execution-log synchronization
 
-1. JavaFX Timeline emits once per second.
-2. Controller synchronizes the complete log.
-3. Controller queries the selected date.
-4. Observable list is replaced with fresh query results.
-5. The first row is selected and inspector updated.
+The existing shell hooks and CLI continue to write/import `commands.log`. The desktop application synchronizes it at startup or when **Sync Log Now** is pressed. Loaded execution records are converted through `BashHistoryAdapter`, then saved to the catalog with their execution metadata. The `imported_execution_records` table makes this operation idempotent across date changes and restarts.
+
+### 16.4 Execution-log catalog import
+
+1. `CommandRepository` returns records ordered by execution time.
+2. `BashHistoryAdapter.buildEntryFromCommand(...)` infers the type and uses cached, timed local man, Git-subcommand, and `--help` lookups.
+3. `CommandStore` updates the normalized command entry and appends date/time/working-directory metadata.
+4. The SQLite import marker prevents a repeated sync from incrementing `historyCount` again.
+5. The Search & Recency feed updates from the observable list without a periodic full-list replacement.
 
 ---
 
 ## 17. Query Behavior
 
-### 17.1 Date query
+### 17.1 Execution-history query
 
 ```sql
 SELECT id, command_text, executed_at, log_date, working_dir
@@ -1210,17 +1155,28 @@ WHERE log_date = ?
 ORDER BY executed_at ASC, id ASC;
 ```
 
-The ISO timestamp text is used for ordering. Offset-bearing timestamps sort lexically in a way that is not guaranteed to represent true UTC chronology across negative/positive offsets. The database stores text and would need an actual integer/UTC timestamp for fully correct cross-zone ordering.
+This query supports the retained execution-history archive. The current catalog UI instead loads `command_entries`, which is ordered by `addition_seq DESC, last_accessed_seq DESC`.
 
-### 17.2 Count query
+### 17.2 Catalog recency query
+
+```sql
+SELECT id, title, command_text, entry_type, subcategory,
+       history_count, app_usage_count, last_accessed_seq, addition_seq
+FROM command_entries
+ORDER BY addition_seq DESC, last_accessed_seq DESC;
+```
+
+Addition order takes precedence over access recency, matching the Search & Recency feed.
+
+### 17.3 Count query
 
 ```sql
 SELECT COUNT(*) FROM commands WHERE log_date = ?;
 ```
 
-Used to calculate total records for the date. Filtered count is derived from `FilteredList.size()`.
+Used by the execution-history repository. It is not part of the command catalog pages.
 
-### 17.3 Index
+### 17.4 Index
 
 The log-date index supports date filtering and result ordering:
 
@@ -1229,7 +1185,7 @@ CREATE INDEX idx_commands_log_date_time
 ON commands (log_date, executed_at ASC, id ASC);
 ```
 
-A command-text or working-directory index would improve search only if search implementation moves to SQL `LIKE` queries. In-memory filtering is inexpensive for small result sets but should remain bounded for large archives.
+The command catalog currently filters its loaded observable list in memory. A command-text index would help only if catalog search moves to SQLite queries.
 
 ---
 
@@ -1352,15 +1308,14 @@ Recommended fix:
 - Store UTC epoch milliseconds or ISO UTC in an additional field.
 - Preserve display timestamp separately if necessary.
 
-### 20.3 Full log reparse every second
+### 20.3 Full log reparse during synchronization
 
-The live timeline rereads and decodes the complete log.
+Startup synchronization rereads and decodes the complete execution log. The UI no longer repeats this operation on a timer.
 
 Recommended fix:
 
 - Track file size and timestamp.
 - Read only bytes after the last consumed byte.
-- Synchronize using a watchdog/file-watcher service.
 - Add a background queue and batch inserts.
 
 ### 20.4 Repeated SQLite connection per log entry
@@ -1373,9 +1328,9 @@ Recommended fix:
 - Open one connection per synchronization cycle.
 - Use a prepared statement batch.
 
-### 20.5 UI database work on JavaFX thread
+### 20.5 Startup database work on JavaFX thread
 
-The live refresh performs SQLite reads/writes and log decoding on the UI thread.
+The existing execution-log synchronization runs during application startup. A very large log could delay the first window display.
 
 Recommended fix:
 
@@ -1383,28 +1338,17 @@ Recommended fix:
 - Publish updates with `Platform.runLater(...)`.
 - Add loading/error state.
 
-### 20.6 UI says success-only while ingester accepts all statuses
+### 20.6 No execution-log retention policy
 
-The UI and badge currently say “Exit Status 0 Only,” but synchronization accepts all integer status values.
-
-Recommended fix:
-
-- Add status column and status filtering.
-- Rename labels to “All Commands” until exit status storage is implemented.
-- Add failed/success filter.
-
-### 20.7 No retention or deletion policy
-
-The database grows indefinitely and there is no archive pruning or retention setting.
+Execution-history rows grow indefinitely and the legacy history archive has no pruning setting. Command catalog entries can be deleted from the detail page.
 
 Recommended fix:
 
 - Add retention policy (days/record count).
-- Add delete and clear actions.
 - Add VACUUM support.
 - Keep an audit log for deletions.
 
-### 20.8 No tests
+### 20.7 No tests
 
 There are no unit or integration test sources.
 
@@ -1421,9 +1365,9 @@ Recommended minimum test suite:
 - Lua Base64 round trip.
 - JavaFX smoke startup.
 
-### 20.9 No cancellation or lifecycle management
+### 20.8 Background import cancellation
 
-The application closes the timeline, but it does not close database resources (there is no persistent connection pool) or cancel future tasks.
+History import runs in a daemon JavaFX `Task`. Closing the application does not currently expose a user-facing cancellation action.
 
 ### 20.10 Base64 invalid input
 
@@ -1441,19 +1385,15 @@ Recommended composite identity:
 
 Or use a unique generated sequence/hash rather than timestamp alone.
 
-### 20.12 Raw log inspector reconstruction
-
-The inspector reconstructs a raw log entry with an assumed exit code. It should instead load raw fields or the stored exit code.
-
-### 20.13 No log rotation
+### 20.12 No log rotation
 
 `commands.log` can grow indefinitely. A size-based or date-based rotation system should be added.
 
-### 20.14 No source-of-origin field
+### 20.13 No source-of-origin field
 
 The format does not identify whether the command came from Bash, WSL, PowerShell, or CMD. This should be added for clear cross-shell reporting.
 
-### 20.15 No shell host field
+### 20.14 No shell host field
 
 Computer/WSL hostname is not stored. Multiple machines can share logs only through synchronized log files, but the database cannot identify them.
 
@@ -1637,7 +1577,7 @@ Possible filters:
 - Session ID.
 - Date range.
 
-Push large datasets to SQL `WHERE` rather than maintaining one huge `FilteredList`.
+For a very large catalog, push filtering to SQL `WHERE` rather than loading every entry into the observable list.
 
 ### 21.12 Pagination
 
@@ -1817,9 +1757,9 @@ Verify:
 1. Hook is loaded in the active terminal.
 2. `commands.log` exists.
 3. The log path matches app's default path.
-4. App live refresh is active.
-5. Date picker is set to the command date.
-6. Search filter is cleared.
+4. Restart the app or open Execution Log and press **Sync Log Now**.
+5. To add reusable commands, use Create Entry and import `~/.bash_history`.
+6. Clear the catalog search query if the command is still filtered out.
 
 ### 23.5 WSL commands go to wrong log
 
@@ -2039,9 +1979,11 @@ boolean insertIfAbsent(
 
 ```java
 Parent createRoot()
-void refreshSelectedDate()
-List<CommandRecord> findByDateAscending(LocalDate date)
-int countByDate(LocalDate date)
+ObservableList<CommandEntry> getEntries()
+void add(CommandEntry entry)
+void saveChanges(CommandEntry entry)
+void delete(CommandEntry entry)
+void recordAccess(CommandEntry entry)
 ```
 
 ### 27.4 CLI contract
@@ -2080,14 +2022,9 @@ The JavaFX app or `--sync` CLI:
 4. Resolves local date.
 5. Inserts into SQLite if absent.
 
-### 28.3 JavaFX display
+### 28.3 JavaFX command catalog
 
-The selected date query returns the record. JavaFX:
-
-- Extracts time of day.
-- Computes morning/afternoon/evening/night label.
-- Displays working directory.
-- Allows copy and inspection.
+The JavaFX pages display commands ordered by addition recency, allow title/command/detail edits, show the type/subcategory tree, and provide clipboard copy and delete actions. Usage and history counters persist in SQLite.
 
 ### 28.4 CMD execution
 
@@ -2109,9 +2046,8 @@ PowerShell history returns the latest command ID and text after prompt execution
 | DTO | Data transfer/read model object |
 | Encoded line | Tab-separated line containing Base64 fields |
 | Ingestion | Reading and decoding log lines into SQLite |
-| JavaFX Timeline | Repeating UI thread scheduler |
 | JDBC | Java Database Connectivity API |
-| Live sync | Periodic reimport of the log |
+| History adapter | Converts local Bash history lines into typed catalog entries |
 | ObservableList | JavaFX collection that can notify UI controls of changes |
 | Repository | Persistence abstraction/implementation for database operations |
 | WAL | SQLite write-ahead logging mode |

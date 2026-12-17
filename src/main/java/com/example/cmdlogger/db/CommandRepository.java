@@ -123,6 +123,31 @@ public class CommandRepository {
         return results;
     }
 
+    public List<CommandRecord> findAllAscending() {
+        String sql = """
+                SELECT id, command_text, executed_at, log_date, working_dir
+                FROM commands
+                ORDER BY executed_at ASC, id ASC;
+                """;
+        List<CommandRecord> results = new ArrayList<>();
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                results.add(new CommandRecord(
+                        rs.getLong("id"),
+                        rs.getString("command_text"),
+                        rs.getString("executed_at"),
+                        rs.getString("log_date"),
+                        rs.getString("working_dir")
+                ));
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to query all command history records", e);
+        }
+        return results;
+    }
+
     public int countByDate(LocalDate date) {
         String sql = "SELECT COUNT(*) FROM commands WHERE log_date = ?;";
         try (Connection conn = getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
