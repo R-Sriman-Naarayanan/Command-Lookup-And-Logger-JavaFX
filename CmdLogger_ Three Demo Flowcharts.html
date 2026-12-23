@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CmdLogger: Three Demo Flowcharts</title>
+<meta name="claude:search" content="Three large Mermaid flowcharts for demonstrating a JavaFX and SQLite command logger: data ingestion from a bashrc hook into SQLite, conversion of raw rows into catalog entries, and the user interface layer with its pages and navigation.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#fbfaf7;--fg:#1f2328;--mut:#5b6570;--card:#fff;--line:#e2ded5;--acc:#1f6feb}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15181c;--fg:#e6e8ea;--mut:#9aa4ad;--card:#1d2127;--line:#2e343c;--acc:#6ea8ff}}
+:root[data-theme="dark"]{--bg:#15181c;--fg:#e6e8ea;--mut:#9aa4ad;--card:#1d2127;--line:#2e343c;--acc:#6ea8ff}
+html{scroll-padding-top:calc(env(safe-area-inset-top,0px) + 56px);scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+nav{position:sticky;top:env(safe-area-inset-top,0px);background:var(--card);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;gap:6px;overflow-x:auto;z-index:11}
+nav a{white-space:nowrap;text-decoration:none;color:var(--fg);padding:4px 12px;border:1px solid var(--line);border-radius:99px;font-size:14px}
+nav a:hover{border-color:var(--acc);color:var(--acc)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--card);z-index:12}
+main{max-width:1100px;margin:0 auto;padding:18px 16px 60px}
+h1{font-size:26px;margin:.3em 0}h2{font-size:21px;margin:1.6em 0 .2em;padding-top:.5em;border-top:2px solid var(--line)}
+.mut{color:var(--mut);margin:.2em 0 .8em}
+.diagram{background:#fff;color:#111;border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto}
+.diagram svg{max-width:none}
+</style>
+</head>
+<body>
+<nav><a href="#f1">1 Data ingestion</a><a href="#f2">2 Raw rows to catalog</a><a href="#f3">3 UI layer</a></nav>
+<main>
+<h1>CmdLogger: three demo flowcharts</h1>
+<p class="mut">Blue nodes are stored data (files and SQLite tables). Scroll sideways on a small screen.</p>
+
+<h2 id="f1">1. Data ingestion: terminal to commands table</h2>
+<p class="mut">bashrc hook → commands.log → CommandLogSyncService → CommandRepository → SQLite</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TD
+A["User types a command in the terminal"] --> B["DEBUG trap: __cmdlogger_capture_debug<br/>saves the first top-level command"]
+B --> C["Command runs"]
+C --> D["PROMPT_COMMAND runs __cmdlogger_on_prompt<br/>reads exit code"]
+D --> E{"Blank command?"}
+E -- yes --> X["Ignore"]
+E -- no --> F["Build line:<br/>timestamp TAB exit TAB base64 cwd TAB base64 command"]
+F --> G["flock -x then append"]
+G --> H[("commands.log")]
+H --> I{"What triggers the sync?"}
+I -- "App startup: MainApp.start" --> J
+I -- "Sync button or Ctrl+R: MainController.syncAll" --> J
+I -- "CLI flag --sync" --> J
+I -. "live mode: --ingest-line" .-> K
+J["CommandLogSyncService.syncLogFile<br/>reads the file line by line"] --> K["ingestEncodedLine<br/>split into 4 parts, check exit code is numeric,<br/>Base64 decode, reject blank command"]
+K --> L["CommandRepository.insertIfAbsent<br/>resolveLocalDate gives log_date"]
+L --> M["INSERT OR IGNORE"]
+M --> N{"Same command_text and executed_at already stored?"}
+N -- yes --> O["Skipped as duplicate"]
+N -- no --> P[("commands table: new row")]
+classDef store fill:#dbeafe,stroke:#1f6feb,color:#111
+class H,P store
+</pre></div>
+
+<h2 id="f2">2. Raw rows to catalog entries</h2>
+<p class="mut">commands table → marker check → BashHistoryAdapter → CommandFactory → CommandStore → command_entries</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TD
+A["Trigger: startup import, Sync or Ctrl+R, or opening a date page"] --> B["Background Task thread"]
+B --> C["findUnimportedExecutionRecords"]
+C --> D["CommandStore.getImportedExecutionRecordIds<br/>reads marker table imported_execution_records"]
+C --> E["CommandRepository.findAllAscending<br/>every row as a CommandRecord"]
+D --> F{"Record id in marker set?"}
+E --> F
+F -- yes --> G["Skip: already imported"]
+F -- no --> H["BashHistoryAdapter.buildEntryFromCommand"]
+H --> H1["Normalize text, find base command and subcommand"]
+H1 --> H2["man and --help lookup: 3 s timeout, cached"]
+H2 --> H3["Extract summary and flag explanations"]
+H3 --> H4["CommandFactory.createImported<br/>builds GitEntry or BashEntry"]
+H4 --> I["Back on UI thread:<br/>CommandStore.addExecutionOccurrence"]
+I --> J{"findDuplicate: same normalized command in the list?"}
+J -- yes --> K["Existing entry:<br/>historyCount + 1 and append execution note"]
+J -- no --> L["New entry:<br/>assign addition and access sequence"]
+K --> M["CommandEntryRepository.saveExecutionOccurrence"]
+L --> M
+M --> N["BEGIN transaction"]
+N --> O{"Marker for this id already exists?"}
+O -- yes --> P["Rollback, return false, undo in-memory change"]
+O -- no --> Q[("Insert or update command_entries<br/>insert marker row, COMMIT")]
+Q --> R["Update ObservableList:<br/>add at top or replace in place"]
+R --> S["Search, All Commands and Detail pages refresh automatically"]
+classDef store fill:#dbeafe,stroke:#1f6feb,color:#111
+class D,Q store
+</pre></div>
+
+<h2 id="f3">3. UI layer: pages and navigation</h2>
+<p class="mut">MainApp → MainController → ExecutionLogPage, Search, Create, All Commands, Detail</p>
+<div class="diagram"><pre class="mermaid">
+flowchart TD
+A["MainApp.start:<br/>create repositories, sync service, CommandStore, BashHistoryAdapter"] --> B["MainController.createRoot"]
+B --> C["BorderPane: nav bar on top, status label at bottom, page in centre"]
+C --> D{"navigateTo page<br/>push current page on pageHistory"}
+Z["Back button: pop pageHistory"] --> D
+D --> E["Execution Log page<br/>ExecutionLogPage, start screen"]
+D --> F["Search and Recency page"]
+D --> G["Create Entry page"]
+D --> H["All Commands page"]
+D --> I["Detail page"]
+E --> E1["DatePicker reload:<br/>Task runs findByDateAscending"]
+E1 --> E2["mergeRows into TableView of CommandRecord"]
+E2 --> E3["Row click shows Inspector<br/>Copy or Delete a record"]
+F --> F1["Typing sets predicate on FilteredList over SortedList"]
+F1 --> F2["ListView rows with type, latest execution note and counts"]
+F2 --> F3["Enter, Details or Copy: store.recordAccess"]
+G --> G1["Form: findDuplicate, CommandFactory.create, store.add"]
+G --> G2["Import .bash_history: addHistoryOccurrence"]
+H --> H1["TreeView: type, subcategory, entry"]
+H1 --> H2["refreshAllCommandsTree on every list change"]
+F3 --> I
+G1 --> I
+H1 --> I
+I --> I1["Edit and Save with rollback, Delete, Copy"]
+I1 --> S[("CommandStore then SQLite")]
+classDef store fill:#dbeafe,stroke:#1f6feb,color:#111
+class S store
+</pre></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>
+try{
+mermaid.initialize({startOnLoad:true,theme:"default",securityLevel:"loose",flowchart:{htmlLabels:true,useMaxWidth:true,curve:"basis"}});
+}catch(e){}
+</script>
+
+<!--claude-mermaid-runtime-begin:4550-->
+<style>.mermaid-diagram{margin-block:4px}.mermaid-diagram svg{display:block;margin:0 auto;max-width:100%;height:auto}</style>
+<script src="/_runtime/mermaid-11.16.1.min.js"></script>
+<script>(function(){
+if(typeof mermaid==='undefined')return;
+var atLoad=mermaid.startOnLoad;
+mermaid.startOnLoad=false;
+mermaid.registerExternalDiagrams([{id:'eventmodeling',detector:function(){return false;},loader:function(){return Promise.reject(new Error('not drawn'));}}]);
+try{mermaid.detectType('eventmodeling\ntf 01 evt A');}catch(e){if(e.name==='UnknownDiagramError'){mermaid.startOnLoad=atLoad;return;}}
+throw new Error('Mermaid guard is not in effect');
+})();
+(function(){
+var CFG={"palettes":{"light":{"surface":"#f4efe4","text":"#42392e","line":"#8a7f6d","border":"#7a6c52","bg":"#fffdf8"},"dark":{"surface":"#262b34","text":"#f2f3f5","line":"#a8adb8","border":"#9aa4b8","bg":"#1f232b"}}};
+if(typeof mermaid==='undefined')return;
+var pres=Array.prototype.slice.call(document.querySelectorAll('pre.mermaid')).filter(function(p){if(p.hasAttribute('data-claude-mermaid-claimed'))return false;p.setAttribute('data-claude-mermaid-claimed','1');return true;});
+if(!pres.length)return;
+var mq=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
+var root=document.documentElement;
+function source(el){
+var out='';
+for(var n=el.firstChild;n;n=n.nextSibling){
+if(n.nodeType===3)out+=n.data;
+else if(n.nodeName==='BR')out+='<br>';
+else if(n.nodeType===1)out+=(out.slice(-1)==='<'&&n.textContent[0]==='>'?'<'+n.localName+'>':'')+source(n);
+}
+return out;
+}
+var items=pres.map(function(pre){
+var mount=document.createElement('div');mount.className='mermaid-diagram';
+return {pre:pre,mount:mount,src:source(pre),text:pre.textContent};
+});
+var seq=0;
+var renderGen=0;
+var lastKey='';
+function token(){
+try{return window.crypto.getRandomValues(new Uint32Array(4)).join('-');}
+catch(e){return Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);}
+}
+function pageBg(fallback){
+var els=[document.body,document.documentElement];
+for(var i=0;i<els.length;i++){
+var c=els[i]&&getComputedStyle(els[i]).backgroundColor;
+if(c&&c!=='transparent'&&c!=='rgba(0, 0, 0, 0)')return c;
+}
+return fallback;
+}
+function render(){
+var theme=root.getAttribute('data-theme');
+var dark=theme==='dark'||(!!(mq&&mq.matches)&&theme!=='light');
+var pal=dark?CFG.palettes.dark:CFG.palettes.light;
+var bg=pageBg(pal.bg);
+var key=(dark?'d':'l')+'|'+bg;
+if(key===lastKey)return;
+lastKey=key;
+var gen=++renderGen;
+var font=getComputedStyle(document.body).fontFamily||'sans-serif';
+var nat={useMaxWidth:false};
+mermaid.initialize({
+startOnLoad:false,securityLevel:'strict',theme:'base',
+flowchart:nat,sequence:nat,er:nat,state:nat,class:nat,pie:nat,
+gantt:nat,journey:nat,timeline:nat,gitGraph:nat,mindmap:nat,xyChart:nat,
+quadrantChart:nat,sankey:nat,c4:nat,requirement:nat,block:nat,
+packet:nat,kanban:nat,architecture:nat,radar:nat,
+themeVariables:{background:bg,mainBkg:pal.surface,primaryColor:pal.surface,
+primaryTextColor:pal.text,lineColor:pal.line,primaryBorderColor:pal.border,
+nodeBorder:pal.border,clusterBorder:pal.border,edgeLabelBackground:bg,
+clusterBkg:'rgba(127,127,127,0.07)',titleColor:pal.text,
+darkMode:dark,rowOdd:bg,rowEven:'rgba(127,127,127,0.07)',
+attributeBackgroundColorOdd:bg,attributeBackgroundColorEven:'rgba(127,127,127,0.07)',
+fontSize:'16px',fontFamily:font},
+themeCSS:'.node rect, .node circle, .node polygon, .node path, .cluster rect { stroke-width: 2px; }'
+});
+items.forEach(function(it){
+var name='claude-mermaid-'+seq++;
+var id='claude-mermaid-'+token();
+mermaid.render(id,it.src).catch(function(e){
+if(it.src===it.text)throw e;
+return mermaid.render(id,it.text);
+}).then(function(r){
+if(gen!==renderGen)return;
+var prev=it.pre.previousElementSibling;
+if(prev&&prev.className==='mermaid-diagram'&&prev!==it.mount)return;
+it.mount.innerHTML=r.svg.split(id).join(name);
+if(!it.mount.parentNode)it.pre.parentNode.insertBefore(it.mount,it.pre);
+it.pre.style.display='none';
+},function(){
+var scratch=document.getElementById(id);
+if(scratch)scratch.parentNode.removeChild(scratch);
+scratch=document.getElementById('d'+id);
+if(scratch)scratch.parentNode.removeChild(scratch);
+if(gen!==renderGen)return;
+if(it.mount.parentNode)it.mount.parentNode.removeChild(it.mount);
+it.pre.style.display='';
+});
+});
+}
+render();
+if(mq&&mq.addEventListener)mq.addEventListener('change',render);
+if(typeof MutationObserver!=='undefined')new MutationObserver(render).observe(root,{attributes:true,attributeFilter:['data-theme']});
+})();</script>
+<!--claude-mermaid-runtime-end-->
+</body>
+</html>
